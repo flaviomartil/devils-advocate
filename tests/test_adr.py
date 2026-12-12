@@ -1,0 +1,127 @@
+"""Unit tests for the MADR / Nygard ADR.md importer and exporter."""
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from devils_advocate.adr import (
+    ADRRecord,
+    adr_to_trial,
+    export_verdict_to_adr,
+    import_adr_file,
+    parse_adr,
+)
+from devils_advocate.engine import DialecticalTrial, evaluate_trial
+from devils_advocate.models import ArgumentNode, InferenceRule
+
+SAMPLE_ADR = """# 3. Adopt Event-Sourced Microservices
+
+## Status
+proposed
+
+## Context
+Checkout and billing must scale independently during flash sales, but the
+current modular monolith couples them in a single deployable unit.
+
+## Decision
+Adopt event-sourced microservices for checkout and billing with Kafka outbox.
+
+## Consequences
+Positive: independent deploys and team autonomy.
+Negative: increased operational complexity and cross-service latency.
+"""
+
+
+class TestADRImport(unittest.TestCase):
+    def test_parse_adr_mad_fields(self) -> None:
+        adr = parse_adr(SAMPLE_ADR, source_path="docs/adr/0003-microservices.md")
+        self.assertEqual(adr.title, "3. Adopt Event-Sourced Microservices")
+        self.assertEqual(adr.status, "proposed")
+        self.assertIn("scale independently", adr.context)
+        self.assertIn("Kafka outbox", adr.decision)
+        self.assertIn("team autonomy", adr.consequences)
+        self.assertEqual(adr.source_lineage, "0003-microservices")
+
+    def test_parse_adr_defaults_status(self) -> None:
+        adr = parse_adr("# Title\n\n## Decision\nDo it.\n")
+        self.assertEqual(adr.status, "proposed")
+        self.assertEqual(adr.title, "Title")
+
+    def test_adr_to_trial_structure(self) -> None:
+        adr = parse_adr(SAMPLE_ADR)
+        trial = adr_to_trial(adr, trial_id="adr-003")
+        self.assertEqual(trial.trial_id, "adr-003")
+        self.assertEqual(trial.proposition, "3. Adopt Event-Sourced Microservices")
+        self.assertEqual(len(trial.arguments), 1)
+        arg = trial.arguments["adr-003-A1"]
+        self.assertEqual(arg.claim, "Adopt event-sourced microservices for checkout and billing with Kafka outbox.")
+        self.assertEqual(arg.stance, "pro")
+        self.assertEqual(len(arg.premises), 1)
+        self.assertEqual(arg.premises[0].status, "hypothetical")
+        self.assertIn("Status: proposed", arg.notes)
+        self.assertIn("team autonomy", arg.notes)
+
+    def test_import_adr_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "adr.md"
+            p.write_text(SAMPLE_ADR, encoding="utf-8")
+            trial = import_adr_file(p, trial_id="adr-file-01")
+            self.assertIsInstance(trial, DialecticalTrial)
+            self.assertEqual(trial.proposition, "3. Adopt Event-Sourced Microservices")
+
+    def test_nygard_style_without_status(self) -> None:
+        nygard = "# Record decision\n\n## Context\nWe need X.\n\n## Decision\nDo X.\n\n## Consequences\nY happens.\n"
+        adr = parse_adr(nygard)
+        self.assertEqual(adr.title, "Record decision")
+        self.assertEqual(adr.status, "proposed")
+
+
+class TestADRExport(unittest.TestCase):
+    def test_export_verdict_injects_section(self) -> None:
+        t2 = DialecticalTrial(trial_id="adr-003", proposition="Do X")
+        t2.add_argument(
+            ArgumentNode(
+                arg_id="adr-003-A1",
+                claim="Do X",
+                stance="pro",
+                premises=[],
+                rule=InferenceRule(rule_id="adr-003-R1", kind="defeasible", label="R"),
+            )
+        )
+        verdict = evaluate_trial(t2)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "adr.md"
+            p.write_text(SAMPLE_ADR, encoding="utf-8")
+            out = export_verdict_to_adr(p, t2, verdict)
+            self.assertIn("## Verdict (Devil's Advocate)", out)
+            self.assertIn("Grounded IN:", out)
+            self.assertIn("Status:", out)
+            written = p.read_text(encoding="utf-8")
+            self.assertIn("## Verdict (Devil's Advocate)", written)
+
+    def test_export_replaces_existing_verdict_section(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "adr.md"
+            p.write_text(SAMPLE_ADR + "\n\n## Verdict (Devil's Advocate)\n\n- old\n", encoding="utf-8")
+            trial = import_adr_file(p)
+            verdict = evaluate_trial(trial)
+            export_verdict_to_adr(p, trial, verdict)
+            written = p.read_text(encoding="utf-8")
+            self.assertEqual(written.count("## Verdict (Devil's Advocate)"), 1)
+            self.assertNotIn("- old", written)
+
+    def test_export_dry_run_does_not_write(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "adr.md"
+            p.write_text(SAMPLE_ADR, encoding="utf-8")
+            trial = import_adr_file(p)
+            verdict = evaluate_trial(trial)
+            export_verdict_to_adr(p, trial, verdict, dry_run=True)
+            self.assertEqual(p.read_text(encoding="utf-8"), SAMPLE_ADR)
+
+
+if __name__ == "__main__":
+    unittest.main()
