@@ -33,6 +33,9 @@ class ADRRecord:
     context: str = ""
     decision: str = ""
     consequences: str = ""
+    options: str = ""
+    positive_consequences: str = ""
+    negative_consequences: str = ""
     source_path: str = ""
     source_lineage: str = "adr"
 
@@ -78,12 +81,45 @@ def parse_adr(text: str, source_path: str = "") -> ADRRecord:
     """Parse a MADR / Nygard ADR.md document into an :class:`ADRRecord`."""
     title, sections = _split_adra_sections(text)
     lineage = _slugify(Path(source_path).stem) if source_path else _slugify(title)
+
+    raw_consequences = sections.get("consequences", "")
+    positive = sections.get("positive consequences", "").strip()
+    negative = sections.get("negative consequences", "").strip()
+
+    if raw_consequences:
+        consequences = raw_consequences.strip()
+        # Extract Positive/Negative from the combined consequences string
+        # when separate sections are not present
+        extracted_positive = ""
+        extracted_negative = ""
+        for line in consequences.splitlines():
+            stripped = line.strip()
+            if stripped.lower().startswith("positive:"):
+                extracted_positive = stripped[len("positive:"):].strip()
+            elif stripped.lower().startswith("negative:"):
+                extracted_negative = stripped[len("negative:"):].strip()
+        positive = positive or extracted_positive
+        negative = negative or extracted_negative
+        if not positive and not negative:
+            consequences = raw_consequences.strip()
+    elif positive and negative:
+        consequences = f"Positive: {positive}\nNegative: {negative}"
+    elif positive:
+        consequences = f"Positive: {positive}"
+    elif negative:
+        consequences = f"Negative: {negative}"
+    else:
+        consequences = ""
+
     return ADRRecord(
         title=title or "Untitled ADR",
         status=sections.get("status", "proposed"),
         context=sections.get("context", ""),
         decision=sections.get("decision", ""),
-        consequences=sections.get("consequences", ""),
+        consequences=consequences,
+        options=sections.get("options", ""),
+        positive_consequences=positive,
+        negative_consequences=negative,
         source_path=source_path,
         source_lineage=lineage,
     )
@@ -132,7 +168,9 @@ def adr_to_trial(adr: ADRRecord, trial_id: str | None = None) -> DialecticalTria
             source_lineage=adr.source_lineage,
             notes=(
                 f"Status: {adr.status}\n"
-                f"Consequences: {adr.consequences}\n"
+                f"Options: {adr.options}\n"
+                f"Positive Consequences: {adr.positive_consequences}\n"
+                f"Negative Consequences: {adr.negative_consequences}\n"
                 f"Source: {adr.source_path}"
             ).strip(),
         )
