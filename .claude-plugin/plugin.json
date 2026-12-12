@@ -1,0 +1,22 @@
+{
+  "name": "devils-advocate",
+  "version": "0.1.0",
+  "description": "Every good idea deserves a good opponent. ASPIC+ structured argumentation and Dung Abstract Argumentation solver.",
+  "author": {
+    "name": "Himanshu Tripathi"
+  },
+  "license": "MIT",
+  "skills": [
+    "./skills/devil",
+    "./skills/devils-advocate"
+  ],
+  "mcpServers": {
+    "devils-advocate": {
+      "command": "python3",
+      "args": ["-m", "devils_advocate.cli", "mcp"],
+      "env": {
+        "PYTHONPATH": "${CLAUDE_PLUGIN_ROOT}/src"
+      }
+    }
+  }
+}

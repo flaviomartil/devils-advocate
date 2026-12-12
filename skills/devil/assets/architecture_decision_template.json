@@ -1,0 +1,40 @@
+{
+  "trial_id": "template-decision-01",
+  "proposition": "Replace synchronous REST calls with an async event queue",
+  "seed": 42,
+  "evidence": {
+    "EV-01": {
+      "receipt_id": "EV-01",
+      "source_uri": "benchmarks/queue_latency.csv",
+      "summary": "Median enqueue+dequeue overhead measured at 18ms.",
+      "strength": 0.9,
+      "sha256": ""
+    }
+  },
+  "arguments": {
+    "A1": {
+      "arg_id": "A1",
+      "claim": "Async queue decouples downstream traffic spikes.",
+      "stance": "pro",
+      "premises": [
+        {
+          "premise_id": "P1",
+          "statement": "Downstream billing API has 5x peak-to-mean bursts.",
+          "status": "evidenced",
+          "evidence_ids": ["EV-01"],
+          "source_lineage": "rfc-draft"
+        }
+      ],
+      "rule": {
+        "rule_id": "R1",
+        "kind": "defeasible",
+        "label": "TrafficBursts => QueueBufferingHelps",
+        "applicability_condition": "Idempotent consumers"
+      },
+      "burden": "proponent",
+      "source_lineage": "rfc-draft",
+      "notes": ""
+    }
+  },
+  "attacks": []
+}

@@ -1,0 +1,17 @@
+{
+  "name": "devils-advocate-antigravity",
+  "owner": {
+    "name": "Himanshu Tripathi"
+  },
+  "plugins": [
+    {
+      "name": "devils-advocate",
+      "source": "./",
+      "description": "Every good idea deserves a good opponent. Neurosymbolic ASPIC+ and Dung argumentation engine.",
+      "skills": [
+        "skills/devil",
+        "skills/devils-advocate"
+      ]
+    }
+  ]
+}

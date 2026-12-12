@@ -1,0 +1,8 @@
+$ devil --version
+
+
+$ devil --no-color doctor
+
+
+$ devil --no-color --quiet demo
+

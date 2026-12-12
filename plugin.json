@@ -1,0 +1,32 @@
+{
+  "name": "devils-advocate",
+  "displayName": "The Devil's Advocate",
+  "version": "0.1.0",
+  "description": "Every good idea deserves a good opponent. Neurosymbolic ASPIC+ structured argumentation and exact Dung extension semantics.",
+  "author": {
+    "name": "Himanshu Tripathi",
+    "url": "https://github.com/himanshu5trpth"
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/himanshu5trpth/devils-advocate",
+  "repository": "https://github.com/himanshu5trpth/devils-advocate",
+  "commands": {
+    "devil": {
+      "description": "Run The Devil's Advocate CLI",
+      "entrypoint": "devil"
+    }
+  },
+  "skills": [
+    "skills/devil",
+    "skills/devils-advocate"
+  ],
+  "mcpServers": {
+    "devils-advocate": {
+      "command": "python3",
+      "args": ["-m", "devils_advocate.cli", "mcp"],
+      "env": {
+        "PYTHONPATH": "src"
+      }
+    }
+  }
+}

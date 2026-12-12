@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.devils_advocate/
+*.db
+*.db-wal
+*.db-shm
+.pytest_cache/
+.DS_Store
