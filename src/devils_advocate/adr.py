@@ -82,27 +82,30 @@ def _split_adra_sections(text: str) -> tuple[str, dict[str, str]]:
     return title, sections
 
 
-_PRIMARY_SECTION_KEYS = frozenset(
-    {
-        "consequences",
-        "positive consequences",
-        "negative consequences",
-        "options",
-        "status",
-        "context",
-        "context and problem statement",
-        "decision",
-        "decision outcome",
-    }
-)
-
-
 def _first_section(sections: dict[str, str], *names: str) -> str:
     for name in names:
         body = sections.get(name, "")
         if body.strip():
             return body
     return ""
+
+
+def _list_items(text: str) -> list[str]:
+    """Split a section body into individual list items.
+
+    Strips blank lines and heading lines and removes leading bullet markers
+    (``-``, ``*``, ``+``) so options and consequence entries become separate
+    claims.
+    """
+    items: list[str] = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        s = re.sub(r"^[-*+]\s+", "", s).strip()
+        if s:
+            items.append(s)
+    return items
 
 
 def _consequence_tail(text: str) -> str:
@@ -135,6 +138,37 @@ def _extract_pro_consequences(text: str) -> tuple[str, str]:
     return positive, negative
 
 
+def _consequence_items(text: str) -> tuple[list[str], list[str]]:
+    """Return every (positive, negative) consequence item in ``text``."""
+    positives: list[str] = []
+    negatives: list[str] = []
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        low = s.lower()
+        if low.startswith("positive:"):
+            item = s.split(":", 1)[1].strip()
+            if item and item not in positives:
+                positives.append(item)
+            continue
+        if low.startswith("negative:"):
+            item = s.split(":", 1)[1].strip()
+            if item and item not in negatives:
+                negatives.append(item)
+            continue
+        t = s.strip("-*").strip()
+        if re.match(r"^good\b", t, re.IGNORECASE):
+            item = _consequence_tail(t)
+            if item and item not in positives:
+                positives.append(item)
+        elif re.match(r"^bad\b", t, re.IGNORECASE):
+            item = _consequence_tail(t)
+            if item and item not in negatives:
+                negatives.append(item)
+    return positives, negatives
+
+
 def parse_adr(text: str, source_path: str = "") -> ADRRecord:
     """Parse a MADR / Nygard ADR.md document into an :class:`ADRRecord`.
 
@@ -165,15 +199,24 @@ def parse_adr(text: str, source_path: str = "") -> ADRRecord:
         else:
             consequences = f"Negative: {negative}"
 
-    if not positive or not negative:
-        for key, body in sections.items():
-            if key in _PRIMARY_SECTION_KEYS or not body.strip():
-                continue
-            extracted_positive, extracted_negative = _extract_pro_consequences(body)
-            if extracted_positive and not positive:
-                positive = extracted_positive
-            if extracted_negative and not negative:
-                negative = extracted_negative
+    positive_items: list[str] = []
+    negative_items: list[str] = []
+    if positive:
+        positive_items.append(positive)
+    if negative:
+        negative_items.append(negative)
+    for key, body in sections.items():
+        if not body.strip():
+            continue
+        section_positive, section_negative = _consequence_items(body)
+        for item in section_positive:
+            if item not in positive_items:
+                positive_items.append(item)
+        for item in section_negative:
+            if item not in negative_items:
+                negative_items.append(item)
+    positive = "\n".join(positive_items)
+    negative = "\n".join(negative_items)
 
     return ADRRecord(
         title=title or "Untitled ADR",
@@ -201,7 +244,9 @@ def adr_to_trial(adr: ADRRecord, trial_id: str | None = None) -> DialecticalTria
     The ADR title becomes the trial proposition, the Decision section becomes
     a pro argument's claim, and the Context section becomes a jointly
     necessary premise. Status and Consequences are carried in the argument's
-    notes so the original record is preserved verbatim.
+    notes so the original record is preserved verbatim. Alternatives
+    (Options) and downsides (Negative Consequences) become additional con
+    arguments, so the record's counter-arguments show up in the trial.
     """
     trial_id = trial_id or f"adr-{_slugify(adr.title)}"
     trial = DialecticalTrial(trial_id=trial_id, proposition=adr.title)
@@ -239,6 +284,27 @@ def adr_to_trial(adr: ADRRecord, trial_id: str | None = None) -> DialecticalTria
             ).strip(),
         )
     )
+
+    counter_claims: list[str] = []
+    counter_claims.extend(_list_items(adr.options))
+    counter_claims.extend(_list_items(adr.negative_consequences))
+    for idx, claim in enumerate(counter_claims, start=1):
+        trial.add_argument(
+            ArgumentNode(
+                arg_id=f"{trial_id}-C{idx}",
+                claim=claim,
+                stance="con",
+                premises=[],
+                rule=InferenceRule(
+                    rule_id=f"{trial_id}-CR{idx}",
+                    kind="defeasible",
+                    label=f"ADR Counterargument: {claim}",
+                    applicability_condition="ADR context holds",
+                ),
+                burden="opponent",
+                source_lineage=adr.source_lineage,
+            )
+        )
     return trial
 
 
@@ -284,25 +350,95 @@ def render_adr(title: str, sections: dict[str, str]) -> str:
     return "\n\n".join(blocks) + "\n"
 
 
+def _line_body(line: str) -> str:
+    return line.rstrip("\r\n")
+
+
+def _is_heading_line(line: str) -> bool:
+    return re.match(r"^\s{0,3}#{1,6}\s+\S", _line_body(line)) is not None
+
+
+def _is_verdict_heading(line: str) -> bool:
+    m = re.match(r"^\s{0,3}#{1,6}\s+(.+?)\s*$", _line_body(line))
+    return bool(m) and m.group(1).strip().lower().startswith("verdict")
+
+
+def _verdict_spans(lines: list[str]) -> list[tuple[int, int]]:
+    """Return ``(start, end)`` index spans of every verdict section.
+
+    A verdict section starts at a heading whose text starts with
+    ``verdict`` and ends just before the next heading (or at EOF).
+    """
+    spans: list[tuple[int, int]] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        if _is_verdict_heading(lines[i]):
+            start = i
+            j = i + 1
+            while j < n and not _is_heading_line(lines[j]):
+                j += 1
+            spans.append((start, j))
+            i = j
+        else:
+            i += 1
+    return spans
+
+
 def export_verdict_to_adr(
     path: str | Path,
     trial: DialecticalTrial,
     verdict: Any,
     dry_run: bool = False,
 ) -> str:
-    """Inject the grounded verdict into an ADR.md decision section.
+    """Inject the grounded verdict into an ADR.md document.
 
-    Reads the ADR at ``path``, adds/replaces a ``## Verdict`` section derived
-    from ``trial`` and ``verdict``, and writes the result back to ``path``
-    (unless ``dry_run``). Returns the new document content.
+    Reads the ADR at ``path``, replaces any existing verdict section with a
+    ``## Verdict`` section derived from ``trial`` and ``verdict``, and writes
+    the result back to ``path`` (unless ``dry_run``). Only the verdict
+    section is touched; the rest of the ADR document is left alone.
+    Returns the new document content.
     """
     path = Path(path)
     text = path.read_text(encoding="utf-8")
-    title, sections = _split_adra_sections(text)
-    # Remove any pre-existing verdict variants so the new section replaces them.
-    sections = {k: v for k, v in sections.items() if not k.startswith("verdict")}
-    sections["verdict"] = adr_verdict_section(trial, verdict)
-    content = render_adr(title, sections)
+    lines = text.splitlines(keepends=True)
+    spans = _verdict_spans(lines)
+    drop = set()
+    for start, end in spans:
+        drop.update(range(start, end))
+    kept = [line for idx, line in enumerate(lines) if idx not in drop]
+    new_section = adr_verdict_section(trial, verdict)
+    new_lines = new_section.splitlines(keepends=True)
+    if not new_lines:
+        new_lines = [""]
+
+    if spans:
+        # Replace the first verdict section in place; drop any extra ones.
+        insert_at = spans[0][0]
+        prefix = kept[:insert_at]
+        suffix = kept[insert_at:]
+    else:
+        prefix = kept
+        suffix = []
+
+    while prefix and not prefix[-1].strip():
+        prefix.pop()
+    out = list(prefix)
+    if out:
+        if not out[-1].endswith("\n"):
+            out[-1] = out[-1] + "\n"
+        out.append("\n")
+    out.extend(new_lines)
+    if suffix:
+        # Keep the sections after the verdict separated by a blank line.
+        while out and not out[-1].strip():
+            out.pop()
+        if out:
+            if not out[-1].endswith("\n"):
+                out[-1] = out[-1] + "\n"
+            out.append("\n")
+    out.extend(suffix)
+    content = "".join(out)
     if not dry_run:
         path.write_text(content, encoding="utf-8")
     return content

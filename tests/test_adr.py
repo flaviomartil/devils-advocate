@@ -55,7 +55,7 @@ class TestADRImport(unittest.TestCase):
         trial = adr_to_trial(adr, trial_id="adr-003")
         self.assertEqual(trial.trial_id, "adr-003")
         self.assertEqual(trial.proposition, "3. Adopt Event-Sourced Microservices")
-        self.assertEqual(len(trial.arguments), 1)
+        self.assertEqual(len(trial.arguments), 2)
         arg = trial.arguments["adr-003-A1"]
         self.assertEqual(arg.claim, "Adopt event-sourced microservices for checkout and billing with Kafka outbox.")
         self.assertEqual(arg.stance, "pro")
@@ -63,6 +63,9 @@ class TestADRImport(unittest.TestCase):
         self.assertEqual(arg.premises[0].status, "hypothetical")
         self.assertIn("Status: proposed", arg.notes)
         self.assertIn("team autonomy", arg.notes)
+        counter = trial.arguments["adr-003-C1"]
+        self.assertEqual(counter.stance, "con")
+        self.assertIn("increased operational complexity", counter.claim)
 
     def test_import_adr_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -142,6 +145,61 @@ class TestADRExport(unittest.TestCase):
             self.assertEqual(written.count("## Verdict (Devil's Advocate)"), 1)
             self.assertNotIn("- old", written)
 
+    def test_export_leaves_rest_of_adr_alone(self) -> None:
+        doc = (
+            "# Title\n"
+            "\n"
+            "Intro preamble.\n"
+            "\n"
+            "## Zzz Custom Section\n"
+            "keep me\n"
+            "\n"
+            "## Context\n"
+            "We need X.\n"
+        )
+        t2 = DialecticalTrial(trial_id="adr-003", proposition="Do X")
+        t2.add_argument(
+            ArgumentNode(
+                arg_id="adr-003-A1",
+                claim="Do X",
+                stance="pro",
+                premises=[],
+                rule=InferenceRule(rule_id="adr-003-R1", kind="defeasible", label="R"),
+            )
+        )
+        verdict = evaluate_trial(t2)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "adr.md"
+            p.write_text(doc, encoding="utf-8")
+            out = export_verdict_to_adr(p, t2, verdict)
+            self.assertIn("Intro preamble.", out)
+            self.assertIn("## Zzz Custom Section", out)
+            self.assertIn("keep me", out)
+            self.assertEqual(out.count("## Verdict (Devil's Advocate)"), 1)
+            self.assertIn("## Context\nWe need X.", out)
+
+    def test_export_replaces_verdict_mid_document(self) -> None:
+        doc = SAMPLE_ADR + "\n\n## Verdict (Devil's Advocate)\n\n- old\n\n## Notes\nkeep notes\n"
+        t2 = DialecticalTrial(trial_id="adr-003", proposition="Do X")
+        t2.add_argument(
+            ArgumentNode(
+                arg_id="adr-003-A1",
+                claim="Do X",
+                stance="pro",
+                premises=[],
+                rule=InferenceRule(rule_id="adr-003-R1", kind="defeasible", label="R"),
+            )
+        )
+        verdict = evaluate_trial(t2)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "adr.md"
+            p.write_text(doc, encoding="utf-8")
+            out = export_verdict_to_adr(p, t2, verdict)
+            self.assertEqual(out.count("## Verdict (Devil's Advocate)"), 1)
+            self.assertNotIn("- old", out)
+            self.assertIn("## Notes", out)
+            self.assertIn("keep notes", out)
+
     def test_export_dry_run_does_not_write(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "adr.md"
@@ -172,6 +230,17 @@ class TestStandardMADRImport(unittest.TestCase):
             self.assertIn('Chosen option: "Plain JUnit5"', arg.claim)
             self.assertEqual(len(arg.premises), 1)
             self.assertIn("How to write readable test assertions?", arg.premises[0].statement)
+
+    def test_standard_madr_import_creates_counterarguments(self) -> None:
+        adr = parse_adr(STANDARD_ADR)
+        trial = adr_to_trial(adr, trial_id="adr-std")
+        con_args = [a for a in trial.arguments.values() if a.stance == "con"]
+        self.assertEqual(len(con_args), 4)
+        claims = [a.claim for a in con_args]
+        self.assertIn("Plain JUnit5", claims)
+        self.assertIn("Hamcrest", claims)
+        self.assertIn("version coupling", claims)
+        self.assertIn("few extensions", claims)
 
 
 if __name__ == "__main__":
