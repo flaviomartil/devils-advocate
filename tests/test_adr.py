@@ -243,5 +243,52 @@ class TestStandardMADRImport(unittest.TestCase):
         self.assertIn("few extensions", claims)
 
 
+REJECTED_OPTION_ADR = """# Use JUnit5 for advanced test assertions
+
+## Context and Problem Statement
+
+How to choose a test framework?
+
+## Considered Options
+
+* TestNG
+* JUnit5
+
+## Decision Outcome
+
+Chosen option: "JUnit5", because it is a standard framework
+
+## Pros and Cons of the Options
+
+### TestNG
+
+* Bad, because smaller community
+
+### JUnit5
+
+* Good, because standard
+* Bad, because version coupling
+"""
+
+
+class TestRejectedOptionConsequences(unittest.TestCase):
+    def test_parse_drops_consequences_listed_under_rejected_option(self) -> None:
+        adr = parse_adr(REJECTED_OPTION_ADR)
+        self.assertNotIn("smaller community", adr.negative_consequences)
+        self.assertNotIn("smaller community", adr.consequences)
+        self.assertIn("version coupling", adr.negative_consequences)
+        self.assertIn("standard", adr.positive_consequences)
+
+    def test_import_keeps_chosen_option_out_and_drops_rejected_option_con(self) -> None:
+        adr = parse_adr(REJECTED_OPTION_ADR)
+        trial = adr_to_trial(adr, trial_id="adr-rej")
+        con_args = [a for a in trial.arguments.values() if a.stance == "con"]
+        claims = [a.claim for a in con_args]
+        self.assertNotIn("JUnit5", claims)
+        self.assertNotIn("smaller community", claims)
+        self.assertIn("TestNG", claims)
+        self.assertIn("version coupling", claims)
+
+
 if __name__ == "__main__":
     unittest.main()

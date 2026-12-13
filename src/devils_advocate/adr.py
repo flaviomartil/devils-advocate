@@ -108,14 +108,24 @@ def _list_items(text: str) -> list[str]:
     return items
 
 
+def _is_chosen_option(option: str, chosen: str) -> bool:
+    """Return True if ``option`` is the chosen option (exact or prefixed)."""
+    c = chosen.strip().casefold()
+    o = option.strip().casefold()
+    return o == c or o.startswith(c + " ")
+
+
 def _chosen_option(decision: str) -> str:
     """Return the option named by a MADR ``Chosen option:`` line, if any."""
-    match = re.search(
-        r"chosen option\s*:\s*[\"“']?([^\"”',\n]+)",
-        decision,
-        re.IGNORECASE,
-    )
-    return match.group(1).strip() if match else ""
+    match = re.search(r"chosen option\s*:\s*(.+)", decision, re.IGNORECASE)
+    if not match:
+        return ""
+    rest = match.group(1).strip()
+    rest = rest.strip("\"'`")
+    cut = re.search(r"[,\"'\n]|because\b", rest, re.IGNORECASE)
+    if cut:
+        rest = rest[: cut.start()]
+    return rest.strip("\"'`").strip()
 
 
 def _consequence_tail(text: str) -> str:
@@ -194,6 +204,13 @@ def parse_adr(text: str, source_path: str = "") -> ADRRecord:
     raw_consequences = _first_section(sections, "consequences")
     positive = _first_section(sections, "positive consequences")
     negative = _first_section(sections, "negative consequences")
+    decision = _first_section(sections, "decision", "decision outcome")
+    chosen_option = _chosen_option(decision)
+    rejected_option_keys: list[str] = []
+    if chosen_option:
+        for name in _list_items(options) if options else []:
+            if not _is_chosen_option(name, chosen_option):
+                rejected_option_keys.append(name.casefold())
 
     consequences = ""
     if raw_consequences:
@@ -218,6 +235,8 @@ def parse_adr(text: str, source_path: str = "") -> ADRRecord:
     for key, body in sections.items():
         if not body.strip():
             continue
+        if any(rk in key.casefold().split() for rk in rejected_option_keys):
+            continue
         section_positive, section_negative = _consequence_items(body)
         for item in section_positive:
             if item not in positive_items:
@@ -232,7 +251,7 @@ def parse_adr(text: str, source_path: str = "") -> ADRRecord:
         title=title or "Untitled ADR",
         status=_first_section(sections, "status") or "proposed",
         context=_first_section(sections, "context", "context and problem statement"),
-        decision=_first_section(sections, "decision", "decision outcome"),
+        decision=decision,
         consequences=consequences,
         options=options,
         positive_consequences=positive,
@@ -299,7 +318,7 @@ def adr_to_trial(adr: ADRRecord, trial_id: str | None = None) -> DialecticalTria
     counter_claims: list[str] = []
     chosen_option = _chosen_option(adr.decision)
     for option in _list_items(adr.options):
-        if chosen_option and option.casefold() == chosen_option.casefold():
+        if chosen_option and _is_chosen_option(option, chosen_option):
             continue
         counter_claims.append(option)
     counter_claims.extend(_list_items(adr.negative_consequences))
