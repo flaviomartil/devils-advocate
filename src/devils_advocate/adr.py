@@ -108,6 +108,16 @@ def _list_items(text: str) -> list[str]:
     return items
 
 
+def _chosen_option(decision: str) -> str:
+    """Return the option named by a MADR ``Chosen option:`` line, if any."""
+    match = re.search(
+        r"chosen option\s*:\s*[\"“']?([^\"”',\n]+)",
+        decision,
+        re.IGNORECASE,
+    )
+    return match.group(1).strip() if match else ""
+
+
 def _consequence_tail(text: str) -> str:
     stripped = re.sub(r"^(good|bad)\b[, ]*", "", text.strip(), count=1, flags=re.IGNORECASE)
     if stripped.lower().startswith("because"):
@@ -245,8 +255,9 @@ def adr_to_trial(adr: ADRRecord, trial_id: str | None = None) -> DialecticalTria
     a pro argument's claim, and the Context section becomes a jointly
     necessary premise. Status and Consequences are carried in the argument's
     notes so the original record is preserved verbatim. Alternatives
-    (Options) and downsides (Negative Consequences) become additional con
-    arguments, so the record's counter-arguments show up in the trial.
+    (Options other than the chosen one) and downsides (Negative Consequences)
+    become additional con arguments, so the record's counter-arguments show
+    up in the trial.
     """
     trial_id = trial_id or f"adr-{_slugify(adr.title)}"
     trial = DialecticalTrial(trial_id=trial_id, proposition=adr.title)
@@ -286,7 +297,11 @@ def adr_to_trial(adr: ADRRecord, trial_id: str | None = None) -> DialecticalTria
     )
 
     counter_claims: list[str] = []
-    counter_claims.extend(_list_items(adr.options))
+    chosen_option = _chosen_option(adr.decision)
+    for option in _list_items(adr.options):
+        if chosen_option and option.casefold() == chosen_option.casefold():
+            continue
+        counter_claims.append(option)
     counter_claims.extend(_list_items(adr.negative_consequences))
     for idx, claim in enumerate(counter_claims, start=1):
         trial.add_argument(

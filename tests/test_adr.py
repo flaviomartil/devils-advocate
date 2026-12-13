@@ -235,9 +235,9 @@ class TestStandardMADRImport(unittest.TestCase):
         adr = parse_adr(STANDARD_ADR)
         trial = adr_to_trial(adr, trial_id="adr-std")
         con_args = [a for a in trial.arguments.values() if a.stance == "con"]
-        self.assertEqual(len(con_args), 4)
+        self.assertEqual(len(con_args), 3)
         claims = [a.claim for a in con_args]
-        self.assertIn("Plain JUnit5", claims)
+        self.assertNotIn("Plain JUnit5", claims)
         self.assertIn("Hamcrest", claims)
         self.assertIn("version coupling", claims)
         self.assertIn("few extensions", claims)
