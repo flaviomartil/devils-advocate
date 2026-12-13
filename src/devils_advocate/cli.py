@@ -255,8 +255,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.command == "export-adr":
             trial = _load_trial_or_demo(store, args.trial_id)
             verdict = evaluate_trial(trial)
-            ensure_contained_path(args.path, cwd)
-            new_content = export_verdict_to_adr(args.path, trial, verdict, dry_run=args.dry_run)
+            ensure_contained_path(Path(args.path), cwd)
+            new_content = export_verdict_to_adr(Path(args.path), trial, verdict, dry_run=args.dry_run)
             _write_or_print(
                 f"Verdict injected into {args.path}"
                 if not args.dry_run

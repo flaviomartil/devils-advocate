@@ -82,6 +82,7 @@ def parse_adr(text: str, source_path: str = "") -> ADRRecord:
     title, sections = _split_adra_sections(text)
     lineage = _slugify(Path(source_path).stem) if source_path else _slugify(title)
 
+    options = sections.get("options", "") or sections.get("considered options", "")
     raw_consequences = sections.get("consequences", "")
     positive = sections.get("positive consequences", "").strip()
     negative = sections.get("negative consequences", "").strip()
@@ -117,7 +118,7 @@ def parse_adr(text: str, source_path: str = "") -> ADRRecord:
         context=sections.get("context", ""),
         decision=sections.get("decision", ""),
         consequences=consequences,
-        options=sections.get("options", ""),
+        options=options,
         positive_consequences=positive,
         negative_consequences=negative,
         source_path=source_path,
@@ -208,8 +209,11 @@ def render_adr(title: str, sections: dict[str, str]) -> str:
     blocks = [f"# {title}"]
     for key in ADR_SECTION_ORDER:
         if key in sections:
-            blocks.append(f"## {key.capitalize()}")
-            blocks.append(sections[key])
+            if key == "verdict":
+                blocks.append(sections[key])
+            else:
+                blocks.append(f"## {key.capitalize()}")
+                blocks.append(sections[key])
     for key, body in sections.items():
         if key not in ADR_SECTION_ORDER:
             blocks.append(f"## {key.capitalize()}")
