@@ -79,6 +79,35 @@ class TestADRImport(unittest.TestCase):
         self.assertEqual(adr.status, "proposed")
 
 
+STANDARD_ADR = """# Use Plain JUnit5 for advanced test assertions
+
+## Context and Problem Statement
+
+How to write readable test assertions?
+
+## Considered Options
+
+* Plain JUnit5
+* Hamcrest
+
+## Decision Outcome
+
+Chosen option: "Plain JUnit5", because it is a standard framework
+
+### Consequences
+
+* Good, because readable assertions
+* Bad, because version coupling
+
+## Pros and Cons of the Options
+
+### Plain JUnit5
+
+* Good, because standard
+* Bad, because few extensions
+"""
+
+
 class TestADRExport(unittest.TestCase):
     def test_export_verdict_injects_section(self) -> None:
         t2 = DialecticalTrial(trial_id="adr-003", proposition="Do X")
@@ -121,6 +150,28 @@ class TestADRExport(unittest.TestCase):
             verdict = evaluate_trial(trial)
             export_verdict_to_adr(p, trial, verdict, dry_run=True)
             self.assertEqual(p.read_text(encoding="utf-8"), SAMPLE_ADR)
+
+
+class TestStandardMADRImport(unittest.TestCase):
+    def test_parse_standard_madr_sections(self) -> None:
+        adr = parse_adr(STANDARD_ADR, source_path="docs/adr/0001.md")
+        self.assertIn("How to write readable test assertions?", adr.context)
+        self.assertIn('Chosen option: "Plain JUnit5"', adr.decision)
+        self.assertIn("Plain JUnit5", adr.options)
+        self.assertIn("readable assertions", adr.positive_consequences)
+        self.assertIn("version coupling", adr.negative_consequences)
+        self.assertIn("Good, because readable assertions", adr.consequences)
+
+    def test_import_standard_madr_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "adr.md"
+            p.write_text(STANDARD_ADR, encoding="utf-8")
+            trial = import_adr_file(p, trial_id="adr-std")
+            self.assertEqual(trial.proposition, "Use Plain JUnit5 for advanced test assertions")
+            arg = trial.arguments["adr-std-A1"]
+            self.assertIn('Chosen option: "Plain JUnit5"', arg.claim)
+            self.assertEqual(len(arg.premises), 1)
+            self.assertIn("How to write readable test assertions?", arg.premises[0].statement)
 
 
 if __name__ == "__main__":

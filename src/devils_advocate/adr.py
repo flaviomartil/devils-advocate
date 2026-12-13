@@ -43,9 +43,9 @@ class ADRRecord:
 def _split_adra_sections(text: str) -> tuple[str, dict[str, str]]:
     """Split ADR.md into ``(title, {heading_lower: body})``.
 
-    Recognises the H1 title and any ``## Section`` headings (case-insensitive),
-    including the canonical MADR / Nygard sections Status, Context, Decision,
-    and Consequences.
+    Recognises the H1 title and any ``##``/``###`` section headings
+    (case-insensitive), including the canonical MADR / Nygard sections
+    Status, Context, Decision, and Consequences.
     """
     title = ""
     sections: dict[str, str] = {}
@@ -71,52 +71,115 @@ def _split_adra_sections(text: str) -> tuple[str, dict[str, str]]:
             flush()
             current_key = h2.group(1).strip().lower()
             continue
+        h3 = re.match(r"^###\s+(.+)$", line)
+        if h3:
+            flush()
+            current_key = h3.group(1).strip().lower()
+            continue
         if current_key is not None:
             buf.append(line)
     flush()
     return title, sections
 
 
+_PRIMARY_SECTION_KEYS = frozenset(
+    {
+        "consequences",
+        "positive consequences",
+        "negative consequences",
+        "options",
+        "status",
+        "context",
+        "context and problem statement",
+        "decision",
+        "decision outcome",
+    }
+)
+
+
+def _first_section(sections: dict[str, str], *names: str) -> str:
+    for name in names:
+        body = sections.get(name, "")
+        if body.strip():
+            return body
+    return ""
+
+
+def _consequence_tail(text: str) -> str:
+    stripped = re.sub(r"^(good|bad)\b[, ]*", "", text.strip(), count=1, flags=re.IGNORECASE)
+    if stripped.lower().startswith("because"):
+        stripped = stripped.split("because", 1)[1]
+    return stripped.strip()
+
+
+def _extract_pro_consequences(text: str) -> tuple[str, str]:
+    """Return (positive, negative) from Positive/Negative or Good/Bad lines."""
+    positive = ""
+    negative = ""
+    for raw in text.splitlines():
+        s = raw.strip()
+        if not s or s.startswith("#"):
+            continue
+        low = s.lower()
+        if low.startswith("positive:"):
+            positive = positive or s.split(":", 1)[1].strip()
+            continue
+        if low.startswith("negative:"):
+            negative = negative or s.split(":", 1)[1].strip()
+            continue
+        t = s.strip("-*").strip()
+        if not positive and re.match(r"^good\b", t, re.IGNORECASE):
+            positive = _consequence_tail(t)
+        elif not negative and re.match(r"^bad\b", t, re.IGNORECASE):
+            negative = _consequence_tail(t)
+    return positive, negative
+
+
 def parse_adr(text: str, source_path: str = "") -> ADRRecord:
-    """Parse a MADR / Nygard ADR.md document into an :class:`ADRRecord`."""
+    """Parse a MADR / Nygard ADR.md document into an :class:`ADRRecord`.
+
+    Recognises the canonical Nygard/MADR headings (Status, Context, Decision,
+    Consequences, Options, Positive/Negative Consequences) plus the standard
+    MADR heading aliases (Context and Problem Statement, Decision Outcome,
+    and Good/Bad consequence bullets).
+    """
     title, sections = _split_adra_sections(text)
     lineage = _slugify(Path(source_path).stem) if source_path else _slugify(title)
 
-    options = sections.get("options", "") or sections.get("considered options", "")
-    raw_consequences = sections.get("consequences", "")
-    positive = sections.get("positive consequences", "").strip()
-    negative = sections.get("negative consequences", "").strip()
+    options = _first_section(sections, "options", "considered options")
+    raw_consequences = _first_section(sections, "consequences")
+    positive = _first_section(sections, "positive consequences")
+    negative = _first_section(sections, "negative consequences")
 
+    consequences = ""
     if raw_consequences:
         consequences = raw_consequences.strip()
-        # Extract Positive/Negative from the combined consequences string
-        # when separate sections are not present
-        extracted_positive = ""
-        extracted_negative = ""
-        for line in consequences.splitlines():
-            stripped = line.strip()
-            if stripped.lower().startswith("positive:"):
-                extracted_positive = stripped[len("positive:"):].strip()
-            elif stripped.lower().startswith("negative:"):
-                extracted_negative = stripped[len("negative:"):].strip()
+        extracted_positive, extracted_negative = _extract_pro_consequences(raw_consequences)
         positive = positive or extracted_positive
         negative = negative or extracted_negative
-        if not positive and not negative:
-            consequences = raw_consequences.strip()
-    elif positive and negative:
-        consequences = f"Positive: {positive}\nNegative: {negative}"
-    elif positive:
-        consequences = f"Positive: {positive}"
-    elif negative:
-        consequences = f"Negative: {negative}"
-    else:
-        consequences = ""
+    elif positive or negative:
+        if positive and negative:
+            consequences = f"Positive: {positive}\nNegative: {negative}"
+        elif positive:
+            consequences = f"Positive: {positive}"
+        else:
+            consequences = f"Negative: {negative}"
+
+    if not positive or not negative:
+        for key, body in sections.items():
+            if key in _PRIMARY_SECTION_KEYS or not body.strip():
+                continue
+            extracted_positive, extracted_negative = _extract_pro_consequences(body)
+            if extracted_positive and not positive:
+                positive = extracted_positive
+            if extracted_negative and not negative:
+                negative = extracted_negative
 
     return ADRRecord(
         title=title or "Untitled ADR",
-        status=sections.get("status", "proposed"),
-        context=sections.get("context", ""),
-        decision=sections.get("decision", ""),
+        status=_first_section(sections, "status") or "proposed",
+        context=_first_section(sections, "context", "context and problem statement"),
+        decision=_first_section(sections, "decision", "decision outcome"),
         consequences=consequences,
         options=options,
         positive_consequences=positive,
